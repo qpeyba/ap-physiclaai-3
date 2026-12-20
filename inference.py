@@ -69,9 +69,21 @@ def run_episode_bc(env, policy, device, seed):
     Если эпизод не завершился за ``env.episode_length`` шагов — верните
     ``(False, env.episode_length)``.
     """
-    raise NotImplementedError(
-        "Реализуйте цикл closed-loop инференса BC-модели (см. Урок 6)."
-    )
+    obs = env.reset(seed=seed)
+    for step in range(env.episode_length):
+        obs_tensor = (
+            torch.from_numpy(obs)
+            .permute(2, 0, 1)              # HWC -> CHW
+            .unsqueeze(0)                  # (1,3,84,84)
+            .to(device=device, dtype=torch.float32)
+            .div(255.0)                    # [0,1], без ImageNet-нормализации
+        )
+        with torch.no_grad():
+            action = policy(obs_tensor).squeeze(0).cpu().numpy()
+        obs, success, done = env.step(action)
+        if done:
+            return success, step + 1
+    return False, env.episode_length
 
 
 def run_episode_rl(env, policy, device, seed):

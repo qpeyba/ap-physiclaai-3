@@ -12,6 +12,7 @@ import time
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
 from torch.utils.tensorboard import SummaryWriter
 
@@ -29,9 +30,12 @@ def train_step(model, optimizer, obs_batch, action_batch):
       5) шаг оптимизатора (``optimizer.step``).
     Верните значение loss как число (``loss.item()``).
     """
-    raise NotImplementedError(
-        "Реализуйте train_step — один шаг обучения BC (см. Урок 5)."
-    )
+    optimizer.zero_grad()
+    predicted_actions = model(obs_batch)
+    loss = F.mse_loss(predicted_actions, action_batch)
+    loss.backward()
+    optimizer.step()
+    return loss.item()
 
 
 def parse_args():

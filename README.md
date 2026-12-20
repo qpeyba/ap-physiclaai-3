@@ -1,151 +1,43 @@
-# Practice 3 — Визуомоторный Behavior Cloning (Franka Panda, PandaPickCube)
+# Практика №3. Визуомоторный Behavior Cloning (Franka Panda, PandaPickCube)
 
-Стартовый репозиторий третьей практики курса Physical AI. Вы пройдёте полный
-пайплайн **Behavior Cloning (BC)**: от сбора видео/action-демонстраций опорной
-политикой до обучения визуомоторной модели (изображение → действие) и её
-rollout-оценки.
+Артефакты - https://drive.google.com/drive/folders/1Yr6rZcPDgHXJ2KbGpvaHhG6wv2tgN32h?usp=sharing
 
-Робот — **Franka Emika Panda** (модель из [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie),
-Apache 2.0). Задача — pick-and-place: поднять куб и доставить его в целевую зону.
-Наблюдение BC-модели — RGB-кадр **84×84** с камеры на гриппере.
+## Кратко
 
-## Требования
+Реализован полный BC-пайплайн для задачи pick-and-place в MuJoCo: запись
+LeRobotDataset v3, разбор и визуализация демо-эпизода, шаг обучения BC-модели
+(ResNet-18 + MLP) и closed-loop rollout-оценка. Использованы готовые датасеты и чекпоинты из `practice3-pr-files/`.
 
-- Docker (Desktop на macOS/Windows или Engine на Linux).
-- Для обучения BC желательна NVIDIA GPU; без неё — Google Colab (см. ниже).
-- Место под Docker-образ, датасеты (`dataset/`) и логи (`logs/`).
+## Реализация
 
-## Быстрый старт
+- `collect_data.py` - схема `features` и словарь `frame` в `LeRobotWriter`.
+- `visualize_episode.py` - вывод форм и действий демо-эпизода, сохранение кадров.
+- `train_bc.py` - `train_step`: `zero_grad -> forward -> MSE -> backward -> step`.
+- `inference.py` - `run_episode_bc`: HWC `uint8` -> CHW `float32 / 255`, `no_grad`, `env.step`.
 
-```bash
-git clone https://github.com/Yandex-Practicum/ap-physiclaai-3
-cd ap-physiclaai-3
-./scripts/run_container.sh          # соберёт образ и откроет shell в /workspace
-```
+Демо-эпизод: `dataset/demo/episode_0000.npz` - 28 шагов, `obs (28, 84, 84, 3)`,
+`actions (28, 8)`, `success=1`.
 
-Скрипт собирает образ и открывает shell в `/workspace`. Флаги: `--gpu`, `--rebuild`, `--restart`.
+## Обучение
 
-Внутри контейнера доступны:
-- **noVNC** (графический рабочий стол с MuJoCo): http://localhost:6080/vnc.html
-- **TensorBoard** (графики обучения): http://localhost:6006
+| Метрика                                    |    bc_1k |   bc_10k |
+| ------------------------------------------ | -------: | -------: |
+| Финальный train loss (эпоха 100)           | 0.001719 | 0.001719 |
+| Финальный eval loss (`last.pt`, эпоха 100) | 0.034411 | 0.018183 |
+| Лучший eval loss (`best.pt`)               | 0.033987 | 0.018064 |
+| Эпоха лучшего eval loss                    |       92 |       97 |
 
-Остановить/удалить контейнер: `./scripts/kill_container.sh`.
+## Rollout-оценка (`seed=999`, 50 эпизодов)
 
-## Где запускать
+| Модель | Вход | Объём данных | Лучший eval loss | Финальный eval loss | SR | Типичные ошибки |
+|---|---|---|---:|---:|---:|---|
+| `bc_1k` | Image 84x84 | 1000 эпизодов (44 670 кадров) | 0.03399 | 0.03441 | 33/50 (66.0%) | 15x `cube dropped after lift`, 2x `cube not lifted` |
+| `bc_10k` | Image 84x84 | 10 000 эпизодов (456 149 кадров) | 0.01806 | 0.01818 | 40/50 (80.0%) | 8x `cube dropped after lift`, 2x `target not reached` |
+| `rl_expert` | Privileged state | N/A | N/A | N/A | 49/50 (98.0%) | 1x `cube not lifted` |
 
-Для обучения BC нужна **GPU** — обучение визуомоторной модели (ResNet-энкодер) на CPU непрактично.
+## Выводы
 
-| Вариант | Симуляция (teleop, сбор, инференс) | Обучение BC |
-|---|---|---|
-| **Локальная NVIDIA GPU** | в контейнере | в контейнере (`train_bc.py`) |
-| **Без локальной GPU** | контейнер локально для teleop/просмотра | в Google Colab (`train_bc.ipynb`) |
-
-## Пайплайн и команды по урокам
-
-```
-checkpoints/rl_expert.pt                  # опорная политика (privileged state)
-        │
-        ▼
-collect_data.py                            # Урок 4: автоматический сбор демонстраций
-        │
-        ▼
-dataset/{train_1k, train_10k, eval}/      # LeRobot v3: Parquet + MP4 + meta
-        │
-        ▼
-train_bc.py  ──►  logs/<exp>/             # Урок 5: обучение BC, TensorBoard + checkpoints/{best,last}.pt
-        │
-        ▼
-inference.py  ──►  Success Rate           # Урок 6: rollout-оценка
-```
-
-```bash
-# Урок 3 — ручной эпизод в формате NPZ
-python3 teleop.py --save_dir dataset/manual
-
-# Урок 4 — автоматический сбор датасетов
-python3 collect_data.py --checkpoint checkpoints/rl_expert.pt --num_episodes 1000 \
-    --save_dir dataset/train_1k --only_success --seed 42 --format lerobot
-python3 collect_data.py --checkpoint checkpoints/rl_expert.pt --num_episodes 200 \
-    --save_dir dataset/eval --only_success --seed 100 --format lerobot
-
-# train_10k — берётся готовым (см. ниже) или собирается самостоятельно:
-# python3 collect_data.py --checkpoint checkpoints/rl_expert.pt --num_episodes 10000 \
-#     --save_dir dataset/train_10k --only_success --seed 43 --format lerobot
-
-# Урок 5 — обучение BC (чекпоинты → logs/bc_1k/checkpoints/, логи → logs/bc_1k/)
-python3 train_bc.py --train_dir dataset/train_1k --eval_dir dataset/eval \
-    --exp_name bc_1k --epochs 100 --batch_size 64 --lr 1e-4
-tensorboard --logdir logs/ --bind_all --port 6006
-
-# Урок 6 — rollout-оценка
-python3 inference.py --checkpoint logs/bc_1k/checkpoints/best.pt --model bc --episodes 50 --seed 999
-python3 inference.py --checkpoint checkpoints/rl_expert.pt --model rl --episodes 50 --seed 999
-```
-
-### Готовый датасет train_10k
-
-Готовый датасет train_10k можно скачать по этой ссылке: https://disk.yandex.ru/d/0mJcJ3Gsg9hiwQ
-
-Если ссылка недоступна (или хотите собрать самостоятельно):
-
-```bash
-python3 collect_data.py --checkpoint checkpoints/rl_expert.pt --num_episodes 10000 \
-    --save_dir dataset/train_10k --only_success --seed 43 --format lerobot
-```
-
-Опционально — скачать все готовые датасеты и чекпоинты разом:
-
-```bash
-python3 scripts/download_artifacts.py --datasets train_1k train_10k eval --checkpoints bc_1k bc_10k
-```
-
-### Обучение на Google Colab (без локальной GPU)
-
-Если локальной видеокарты нет: соберите датасеты в Docker, а обучение BC выполните на
-GPU в Colab — откройте [`train_bc.ipynb`](train_bc.ipynb) (Colab → GPU runtime). Ноутбук
-клонирует проект, ставит зависимости, обучает `bc_1k`/`bc_10k`, показывает TensorBoard,
-прогоняет rollout и даёт скачать чекпоинты.
-
-### Подготовка артефактов (для авторов курса)
-
-Чтобы раздавать готовые данные/модели, залейте их в облако:
-
-```bash
-python3 scripts/prepare_artifacts.py --datasets train_1k train_10k eval \
-    --checkpoints bc_1k bc_10k --gcs gs://<бакет>/artifacts
-# скрипт упакует всё в ./artifacts_upload/ и напечатает команды gsutil для заливки
-```
-
-Студенты затем задают `ARTIFACTS_URL` — структура папок
-в облаке совпадает с тем, что ожидает `download_artifacts.py`.
-
-## Структура проекта
-
-| Путь | Назначение |
-|---|---|
-| `env.py` | Среда PandaPickCube (MuJoCo): reset/step, рендер камеры гриппера, privileged state |
-| `model.py` | `BCPolicy` (ResNet-энкодер + MLP, image→action) и `RLPolicy` (MLP, state→action) |
-| `teleop.py` | Ручное телеуправление с клавиатуры (сбор демонстраций) |
-| `collect_data.py` | Автоматический сбор датасета опорной политикой |
-| `train_bc.py` | Обучение BC-модели, логи в TensorBoard, чекпоинты |
-| `inference.py` | Rollout-оценка BC/RL-моделей, Success Rate |
-| `assets/` | MuJoCo-модель Panda (Menagerie) + сцена (стол, куб, целевая зона) |
-| `checkpoints/rl_expert.pt` | Опорная политика по privileged state (источник демонстраций) |
-| `dataset/`, `logs/` | Собранные данные и логи/чекпоинты обучения (не версионируются) |
-| `environment/` | Dockerfile (GPU), Dockerfile.cpu, supervisord (Xvfb+VNC+noVNC) |
-| `scripts/` | `run_container.sh`, `kill_container.sh`, `download_artifacts.py`, `distill_expert.py` |
-
-## Опорная политика (`checkpoints/rl_expert.pt`)
-
-Опорная политика работает по **privileged state** (точные координаты куба и цели,
-состояние суставов) и служит источником качественных демонстраций. BC-модель
-такого доступа не имеет — она учится только по изображению с камеры.
-
-> Подготовка курса: `rl_expert.pt` получен дистилляцией детерминированного
-> скриптового контроллера (`expert_scripted.py`, IK по privileged state) в `RLPolicy`
-> через `scripts/distill_expert.py`. Студентам этот шаг проходить не нужно —
-> чекпоинт уже в репозитории.
-
-## Лицензия моделей
-
-Меши и kinematics Franka Panda — из MuJoCo Menagerie (Apache License 2.0).
+- Рост данных даёт затухающий эффект: x10 данных -> SR 66% -> 80%, а не x10.
+- Eval loss - open-loop метрика мониторинга, SR - closed-loop качество. Меньший eval loss не гарантирует лучший rollout из-за distribution shift и накопления ошибок, при равном eval loss доверять следует SR.
+- `rl_expert` выше (98%), так как получает privileged state с точными координатами, сравнение с BC по SR некорректно как сравнение равных входов, а reward/loss эксперта несравнимы с BC eval loss.
+- Типичная ошибка BC - потеря куба после подъёма (`cube dropped after lift`), ошибки на критическом шаге захвата/удержания губят эпизод.
